@@ -32,6 +32,7 @@ pub struct Step {
 pub struct Watcher {
     detector: Detector,
     pub zone_scale: f32,
+    pub whole_face: bool,
     face: Option<(Face, f64)>,
     reference: Vec<f32>,
     active_until: f64,
@@ -43,6 +44,7 @@ impl Watcher {
         Ok(Watcher {
             detector: Detector::new()?,
             zone_scale,
+            whole_face: false,
             face: None,
             reference: vec![],
             active_until: f64::NEG_INFINITY,
@@ -98,7 +100,10 @@ impl Watcher {
         self.reference = face.map(|k| f.thumbnail(around(&k, 1.0))).unwrap_or_default();
         self.last_full = now;
 
-        let touching = face.is_some_and(|k| hands.iter().any(|h| on_face(&k, h, self.zone_scale)));
+        let touching = face.is_some_and(|k| {
+            let area = Area::new(&k, self.zone_scale, self.whole_face);
+            hands.iter().any(|h| area.touched(h))
+        });
         let interval = match face {
             None => NO_FACE_S,
             Some(_) if now < self.active_until => ACTIVE_S,
@@ -135,8 +140,9 @@ fn hand_near(face: &Face, hands: &[Hand]) -> bool {
     hands.iter().flatten().any(|p| p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3])
 }
 
-/// The face area: an ellipse measured in eye distances, so it follows the head's size and tilt.
+/// An ellipse on the face, turned with the head.
 pub struct Zone {
+    pub name: &'static str,
     center: Pt,
     /// Unit vector from the left eye to the right one.
     axis: Pt,
@@ -144,25 +150,14 @@ pub struct Zone {
 }
 
 impl Zone {
-    pub fn new(face: &Face, scale: f32) -> Option<Zone> {
-        let [l, r] = face.eyes;
-        let (dx, dy) = (r[0] - l[0], r[1] - l[1]);
-        let unit = dx.hypot(dy);
-        // In profile the eyes nearly coincide; the box width keeps the zone face-sized.
-        let size = unit.max(face.bbox[2] * 0.35);
-        if unit < 1.0 || size < 6.0 {
-            return None;
-        }
-        let axis = [dx / unit, dy / unit];
-        let down = 0.5 * size;
-        let center = [(l[0] + r[0]) / 2.0 - axis[1] * down, (l[1] + r[1]) / 2.0 + axis[0] * down];
-        Some(Zone { center, axis, radii: [1.4 * scale * size, 1.6 * scale * size] })
-    }
-
     pub fn contains(&self, p: Pt) -> bool {
         let (x, y) = (p[0] - self.center[0], p[1] - self.center[1]);
         let [ax, ay] = self.axis;
         ((x * ax + y * ay) / self.radii[0]).powi(2) + ((y * ax - x * ay) / self.radii[1]).powi(2) <= 1.0
+    }
+
+    pub fn has_tip(&self, hand: &Hand) -> bool {
+        (1..21).any(|i| is_tip(i) && self.contains(hand[i]))
     }
 
     /// The point on the outline at angle `t`, for drawing.
@@ -171,30 +166,83 @@ impl Zone {
         let [ax, ay] = self.axis;
         [self.center[0] + u * ax - v * ay, self.center[1] + u * ay + v * ax]
     }
-
-    /// How many fingertips and how many other finger joints lie inside.
-    pub fn count(&self, hand: &Hand) -> (usize, usize) {
-        let inside = |tip: bool| (1..21).filter(|&i| is_tip(i) == tip && self.contains(hand[i])).count();
-        (inside(true), inside(false))
-    }
 }
 
 pub fn is_tip(i: usize) -> bool {
     i > 0 && i.is_multiple_of(4)
 }
 
-pub const TIPS_NEEDED: usize = 1;
 pub const JOINTS_NEEDED: usize = 3;
 
-/// Whether a hand lies on the face. One fingertip is enough; when the tips are hidden (chin on
-/// the fist, finger in the mouth) three knuckles count too.
-// ponytail: 2D only, a hand held between face and camera counts as touching; the dwell time
-// absorbs brief passes. A depth cue (hand size vs face size) is the next step if that annoys.
-pub fn on_face(face: &Face, hand: &Hand, scale: f32) -> bool {
-    Zone::new(face, scale).is_some_and(|z| {
-        let (tips, joints) = z.count(hand);
-        tips >= TIPS_NEEDED || joints >= JOINTS_NEEDED
-    })
+/// Where a hand must not be. Everything is measured in eye distances, so it follows the head.
+pub struct Area {
+    pub zones: Vec<Zone>,
+    pub whole_face: bool,
+}
+
+impl Area {
+    pub fn new(face: &Face, scale: f32, whole_face: bool) -> Area {
+        let mut area = Area { zones: vec![], whole_face };
+        let [l, r] = face.eyes;
+        let (dx, dy) = (r[0] - l[0], r[1] - l[1]);
+        let unit = dx.hypot(dy);
+        // In profile the eyes nearly coincide; the box width keeps the zones face-sized.
+        let size = unit.max(face.bbox[2] * 0.35);
+        if unit < 1.0 || size < 6.0 {
+            return area;
+        }
+        let axis = [dx / unit, dy / unit];
+        let middle = |a: Pt, b: Pt| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let mut add = |name, at: Pt, down: f32, across: f32, along: f32| {
+            let center = [at[0] - axis[1] * down * size, at[1] + axis[0] * down * size];
+            area.zones.push(Zone { name, center, axis, radii: [across * scale * size, along * scale * size] });
+        };
+        if whole_face {
+            add("face", middle(l, r), 0.5, 1.4, 1.6);
+        } else {
+            // Big enough for the detector's error (about 0.1, at times 0.3 under a hand), small
+            // enough to leave out the chin, cheeks and temples, where a resting head is held.
+            let [a, b] = face.mouth;
+            let lips = (a[0] - b[0]).hypot(a[1] - b[1]) / size / 2.0;
+            add("eye", l, 0.0, 0.42, 0.34);
+            add("eye", r, 0.0, 0.42, 0.34);
+            add("nose", face.nose, -0.1, 0.36, 0.42);
+            // Reaches further up than down: fingers under the lower lip mostly hold the chin.
+            add("mouth", middle(a, b), -0.06, lips.min(0.5) + 0.2, 0.3);
+        }
+        area
+    }
+
+    pub fn contains(&self, p: Pt) -> bool {
+        self.zones.iter().any(|z| z.contains(p))
+    }
+
+    /// Whether this landmark of a hand can count: any finger joint on the whole face, but only
+    /// fingertips on eyes, nose and mouth, as knuckles there are mostly a head being held.
+    pub fn counts(&self, i: usize) -> bool {
+        is_tip(i) || (self.whole_face && i > 0)
+    }
+
+    /// How many fingertips and how many other finger joints lie inside.
+    pub fn count(&self, hand: &Hand) -> (usize, usize) {
+        let inside = |tip: bool| (1..21).filter(|&i| is_tip(i) == tip && self.contains(hand[i])).count();
+        (inside(true), if self.whole_face { inside(false) } else { 0 })
+    }
+
+    /// Whether a hand touches. One fingertip is enough; on the whole face three knuckles count
+    /// too, for when the tips are hidden (chin on the fist).
+    // ponytail: 2D only, a hand held between face and camera counts as touching; the dwell time
+    // absorbs brief passes. A depth cue (hand size vs face size) is the next step if that annoys.
+    pub fn touched(&self, hand: &Hand) -> bool {
+        let (tips, joints) = self.count(hand);
+        tips > 0 || joints >= JOINTS_NEEDED
+    }
+
+    /// What the fingertips are on.
+    pub fn part(&self, hand: &Hand) -> Option<&'static str> {
+        let tips = (1..21).filter(|&i| is_tip(i)).map(|i| hand[i]);
+        tips.flat_map(|p| self.zones.iter().find(|z| z.contains(p))).map(|z| z.name).next()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -273,37 +321,65 @@ mod tests {
     use super::*;
 
     fn face() -> Face {
-        Face { bbox: [100.0, 80.0, 100.0, 130.0], eyes: [[128.0, 130.0], [172.0, 130.0]], score: 0.9 }
+        Face { bbox: [100.0, 80.0, 100.0, 130.0], eyes: [[128.0, 130.0], [172.0, 130.0]],
+            nose: [150.0, 155.0], mouth: [[134.0, 178.0], [166.0, 178.0]], score: 0.9 }
+    }
+
+    fn away() -> Hand {
+        [[400.0, 400.0]; 21]
     }
 
     #[test]
-    fn fingertip_on_cheek_touches_and_hand_beside_does_not() {
-        let mut hand = [[400.0, 400.0]; 21];
-        assert!(!on_face(&face(), &hand, 1.0));
+    fn only_fingertips_on_eyes_nose_and_mouth_touch() {
+        let area = Area::new(&face(), 1.0, false);
+        let with_tip = |p: Pt| {
+            let mut hand = away();
+            hand[8] = p;
+            (area.touched(&hand), area.part(&hand))
+        };
+        for (p, name) in [([130.0, 128.0], "eye"), ([172.0, 134.0], "eye"), ([152.0, 158.0], "nose"), ([145.0, 184.0], "mouth")] {
+            assert_eq!(with_tip(p), (true, Some(name)));
+        }
+        // Cheek, temple, forehead, chin.
+        for p in [[190.0, 165.0], [203.0, 125.0], [150.0, 95.0], [150.0, 212.0]] {
+            assert_eq!(with_tip(p), (false, None), "{p:?}");
+        }
+        // A fist under the nose: knuckles only.
+        let mut fist = away();
+        (5..8).for_each(|i| fist[i] = [150.0, 178.0]);
+        assert!(!area.touched(&fist));
+    }
+
+    #[test]
+    fn whole_face_includes_the_cheek_and_follows_the_scale() {
+        let mut hand = away();
+        assert!(!Area::new(&face(), 1.0, true).touched(&hand));
         hand[8] = [180.0, 160.0];
-        assert!(on_face(&face(), &hand, 1.0));
-        assert!(!on_face(&face(), &hand, 0.3));
+        assert!(Area::new(&face(), 1.0, true).touched(&hand));
+        assert!(!Area::new(&face(), 0.3, true).touched(&hand));
     }
 
     #[test]
-    fn outline_is_the_border_of_the_zone_on_a_tilted_head() {
+    fn outlines_are_the_borders_of_the_zones_on_a_tilted_head() {
         let tilted = Face { eyes: [[128.0, 110.0], [165.0, 140.0]], ..face() };
-        let z = Zone::new(&tilted, 1.0).unwrap();
-        for i in 0..12 {
-            let p = z.outline(i as f32 * 0.5);
-            let at = |k: f32| [0, 1].map(|a| z.center[a] + (p[a] - z.center[a]) * k);
-            assert!(z.contains(at(0.98)) && !z.contains(at(1.02)));
+        for z in [true, false].into_iter().flat_map(|whole| Area::new(&tilted, 1.0, whole).zones) {
+            for i in 0..12 {
+                let p = z.outline(i as f32 * 0.5);
+                let at = |k: f32| [0, 1].map(|a| z.center[a] + (p[a] - z.center[a]) * k);
+                assert!(z.contains(at(0.98)) && !z.contains(at(1.02)));
+            }
         }
     }
 
     #[test]
-    fn hidden_tips_need_three_knuckles() {
-        let mut hand = [[400.0, 400.0]; 21];
+    fn hidden_tips_need_three_knuckles_on_the_whole_face() {
+        let area = Area::new(&face(), 1.0, true);
+        let mut hand = away();
         hand[5] = [150.0, 170.0];
         hand[6] = [152.0, 172.0];
-        assert!(!on_face(&face(), &hand, 1.0));
+        assert!(!area.touched(&hand));
         hand[9] = [154.0, 174.0];
-        assert!(on_face(&face(), &hand, 1.0));
+        assert!(area.touched(&hand));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use windows_numerics::Vector2;
 use crate::settings::Settings;
 use crate::stats::{Date, Day, Stats, Trend};
 use crate::vision::{Frame, Pt, Rect};
-use crate::watch::{JOINTS_NEEDED, Step, TIPS_NEEDED, Zone, is_tip, search_area};
+use crate::watch::{Area, JOINTS_NEEDED, Step, is_tip, search_area};
 
 /// Size of the window's inside, in units of 1/96 inch.
 pub const SIZE: (f32, f32) = (900.0, 598.0);
@@ -85,6 +85,7 @@ pub enum Control {
     Camera,
     Zone,
     Delay,
+    Features,
     Volume,
     Tint,
     Test,
@@ -93,8 +94,8 @@ pub enum Control {
     Quit,
 }
 
-pub const CONTROLS: [Control; 11] = [
-    Control::Power, Control::Stats, Control::Camera, Control::Zone, Control::Delay,
+pub const CONTROLS: [Control; 12] = [
+    Control::Power, Control::Stats, Control::Camera, Control::Zone, Control::Delay, Control::Features,
     Control::Volume, Control::Tint, Control::Test, Control::Silent, Control::Autostart, Control::Quit,
 ];
 
@@ -113,6 +114,7 @@ impl Control {
             Control::Camera => [18.0, 454.0, 218.0, 478.0],
             Control::Zone => [242.0, 436.0, 332.0, 550.0],
             Control::Delay => [340.0, 436.0, 430.0, 550.0],
+            Control::Features => [242.0, 554.0, 430.0, 578.0],
             Control::Volume => [454.0, 436.0, 544.0, 550.0],
             Control::Tint => [560.0, 454.0, 688.0, 478.0],
             Control::Test => [560.0, 490.0, 688.0, 514.0],
@@ -373,13 +375,16 @@ fn overlay(c: &Canvas, f: &Fonts, m: &Model, v: &View, to: impl Fn(Pt) -> Pt) ->
     c.fill(tag, WELL);
     c.text(&label, tag, &f.small, Align::Center, BONE);
 
-    let zone = Zone::new(face, m.settings.zone_scale);
+    let area = Area::new(face, m.settings.zone_scale, m.settings.whole_face);
     let touching = v.step.touching == Some(true);
-    if let Some(z) = &zone {
+    for z in &area.zones {
         let ring = (0..=72).map(|i| to(z.outline(i as f32 / 72.0 * TAU)));
-        c.curve(ring, if touching { RED } else { CYAN }, 2.0)?;
+        // On the whole face knuckles can decide, so there the verdict sets the colour.
+        let on = if area.whole_face { touching } else { touching && v.step.hands.iter().any(|h| z.has_tip(h)) };
+        c.curve(ring, if on { RED } else { CYAN }, 2.0)?;
     }
-    for eye in face.eyes.map(&to) {
+    // In whole-face mode the eyes still show what the zone is measured from.
+    for eye in face.eyes.map(&to).into_iter().filter(|_| area.whole_face) {
         c.line([eye[0] - 5.0, eye[1]], [eye[0] + 5.0, eye[1]], CYAN, 1.5);
         c.line([eye[0], eye[1] - 5.0], [eye[0], eye[1] + 5.0], CYAN, 1.5);
     }
@@ -388,7 +393,7 @@ fn overlay(c: &Canvas, f: &Fonts, m: &Model, v: &View, to: impl Fn(Pt) -> Pt) ->
             c.line(to(hand[a]), to(hand[b]), BONE, 1.5);
         }
         for (i, p) in hand.iter().enumerate() {
-            let inside = i > 0 && zone.as_ref().is_some_and(|z| z.contains(*p));
+            let inside = area.counts(i) && area.contains(*p);
             let radius = if is_tip(i) { 5.0 } else { 3.0 };
             c.dot(to(*p), radius + 1.5, WELL);
             c.dot(to(*p), radius, if inside { RED } else { ORANGE });
@@ -407,11 +412,11 @@ fn readout(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     };
     let step = m.view.map(|v| &v.step);
     let face = step.and_then(|s| s.face.as_ref());
-    let zone = face.and_then(|k| Zone::new(k, m.settings.zone_scale));
+    let area = face.map(|k| Area::new(k, m.settings.zone_scale, m.settings.whole_face));
     // The hand with the most points inside is the one that decides.
     let (tips, joints) = step
-        .zip(zone.as_ref())
-        .and_then(|(s, z)| s.hands.iter().map(|h| z.count(h)).max())
+        .zip(area.as_ref())
+        .and_then(|(s, a)| s.hands.iter().map(|h| a.count(h)).max())
         .unwrap_or_default();
     let none = || "-".to_string();
     row(0, "Face", &match (face, step) {
@@ -421,10 +426,15 @@ fn readout(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     }, TEXT);
     row(1, "Hands", &step.map_or_else(none, |s| s.hands.len().to_string()), TEXT);
     let count = |n: usize, needed: usize| (format!("{n}  (needs {needed})"), if n >= needed { RED } else { TEXT });
-    let (t, rgb) = count(tips, TIPS_NEEDED);
+    let (t, rgb) = count(tips, 1);
     row(2, "Fingertips in zone", &t, rgb);
-    let (t, rgb) = count(joints, JOINTS_NEEDED);
-    row(3, "or knuckles in zone", &t, rgb);
+    if m.settings.whole_face {
+        let (t, rgb) = count(joints, JOINTS_NEEDED);
+        row(3, "or knuckles in zone", &t, rgb);
+    } else {
+        let part = step.zip(area.as_ref()).and_then(|(s, a)| s.hands.iter().find_map(|h| a.part(h)));
+        row(3, "Finger on", part.unwrap_or("-"), if part.is_some() { RED } else { TEXT });
+    }
     row(4, "Analysis", &match m.view {
         Some(v) if v.step.touching.is_none() => "skipped, no movement".into(),
         Some(v) => format!("{:.0} ms", v.analysis_ms),
@@ -455,9 +465,9 @@ fn readout(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
 
     let y = y + 92.0;
     let legend: [(&str, u32, f32); 4] = [
-        ("Face zone and eyes", CYAN, 0.0),
-        ("Fingertip (large), knuckle (small)", ORANGE, 5.0),
-        ("Point inside the zone", RED, 5.0),
+        (if m.settings.whole_face { "Face zone and eyes" } else { "Eye, nose and mouth zones" }, CYAN, 0.0),
+        ("Fingertip (large), joint (small)", ORANGE, 5.0),
+        ("Point that counts as touching", RED, 5.0),
         ("Face found, and area searched for hands", BONE, 0.0),
     ];
     for (i, (name, rgb, radius)) in legend.into_iter().enumerate() {
@@ -507,9 +517,10 @@ fn chart(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     device(c, f, PREVIEW, "Touches per hour watched", true);
     let [x0, y0, x1, y1] = PREVIEW;
     c.fill([x0, y0 + 20.0, x1, y1], WELL);
-    let days = &m.stats.days[m.stats.days.len().saturating_sub(CHART_DAYS)..];
+    let days: Vec<&Day> = m.stats.counted(m.settings.whole_face).collect();
+    let days = &days[days.len().saturating_sub(CHART_DAYS)..];
     let plot = [x0 + 40.0, y0 + 62.0, x1 - 16.0, y1 - 30.0];
-    let high = days.iter().filter(|d| d.usable()).map(Day::per_hour).reduce(f64::max);
+    let high = days.iter().filter(|d| d.usable()).map(|d| d.per_hour()).reduce(f64::max);
     let Some(high) = high else {
         let middle = (y0 + y1) / 2.0;
         c.text("No full day yet", [x0, middle - 24.0, x1, middle + 4.0], &f.big, Align::Center, TEXT);
@@ -576,7 +587,7 @@ fn trend(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     let line = |y: f32, text: &str, rgb: u32| c.text(text, [x0, y, x1, y + 18.0], &f.small, Align::Left, rgb);
     let big = [x0, y0 + 20.0, x1, y0 + 60.0];
     c.fill(big, WELL);
-    match m.stats.trend() {
+    match m.stats.trend(m.settings.whole_face) {
         Trend::Collecting(more) => {
             c.text("Collecting", big, &f.big, Align::Center, DIM);
             line(y0 + 70.0, &format!("{} to go for a comparison.", plural(more as u32, "more day", "more days")), TEXT);
@@ -607,8 +618,10 @@ fn trend(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     }
     let y = y1 - 92.0;
     if m.stats.failed {
-        line(y, "The statistics file cannot be written.", RED);
+        line(y - 16.0, "The statistics file cannot be written.", RED);
     }
+    let where_ = if m.settings.whole_face { "Counted on the whole face." } else { "Counted on eyes, nose and mouth." };
+    line(y + 2.0, where_, TEXT);
     line(y + 22.0, "A touch is a hold of half a second or", DIM);
     line(y + 38.0, "more, whatever the Delay knob says.", DIM);
     line(y + 60.0, "For the fairest answer, turn on Count", DIM);
@@ -649,7 +662,7 @@ fn rack(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     unit(232.0, 440.0, "Detector", true);
     knob(c, f, Control::Zone, s, "Zone", &format!("{:.0} %", s.zone_scale * 100.0))?;
     knob(c, f, Control::Delay, s, "Delay", &format!("{:.2} s", s.delay_seconds))?;
-    c.text("A smaller zone is stricter", [232.0, 556.0, 440.0, 576.0], &f.small, Align::Center, DIM);
+    button(c, f, Control::Features, "Eyes, nose, mouth only", !s.whole_face);
 
     unit(444.0, 700.0, "Alert", s.alerts());
     knob(c, f, Control::Volume, s, "Volume", &format!("{:.0} %", s.volume * 100.0))?;

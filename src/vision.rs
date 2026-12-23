@@ -125,6 +125,9 @@ pub struct Face {
     pub bbox: [f32; 4],
     /// The eyes, left to right in the image.
     pub eyes: [Pt; 2],
+    pub nose: Pt,
+    /// The corners of the mouth.
+    pub mouth: [Pt; 2],
     pub score: f32,
 }
 
@@ -284,10 +287,11 @@ impl Detector {
                     continue;
                 }
                 let p = &kp[i * 10..i * 10 + 10];
-                let mut eyes = [0, 2].map(|e| [(p[e] + c) * st, (p[e + 1] + r) * st]);
+                let at = |k: usize| [(p[2 * k] + c) * st, (p[2 * k + 1] + r) * st];
+                let mut eyes = [at(0), at(1)];
                 eyes.sort_by(|a, b| a[0].total_cmp(&b[0]));
                 let (cx, cy) = ((c + b[0]) * st, (r + b[1]) * st);
-                best = Some(Face { bbox: [cx - w / 2.0, cy - h / 2.0, w, h], eyes, score });
+                best = Some(Face { bbox: [cx - w / 2.0, cy - h / 2.0, w, h], eyes, nose: at(2), mouth: [at(3), at(4)], score });
             }
         }
         Ok(best)

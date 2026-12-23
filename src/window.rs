@@ -223,10 +223,14 @@ impl Panel {
             Control::Test => self.main.post(WM_ACTION, ACTION_TEST),
             Control::Quit => self.main.post(WM_ACTION, ACTION_QUIT),
             Control::Camera => return After::ChooseCamera,
-            Control::Tint | Control::Silent => {
+            Control::Tint | Control::Silent | Control::Features => {
                 {
                     let mut s = self.shared.settings.lock().unwrap();
-                    let which = if control == Control::Tint { &mut s.screen_tint } else { &mut s.silent };
+                    let which = match control {
+                        Control::Tint => &mut s.screen_tint,
+                        Control::Silent => &mut s.silent,
+                        _ => &mut s.whole_face,
+                    };
                     *which = !*which;
                 }
                 self.save();

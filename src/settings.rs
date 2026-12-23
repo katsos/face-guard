@@ -16,11 +16,13 @@ pub struct Settings {
     /// Newer than the first version, so older files lack it.
     #[serde(default)]
     pub silent: bool,
+    #[serde(default)]
+    pub whole_face: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { camera: String::new(), delay_seconds: 1.0, zone_scale: 1.0, volume: 0.3, screen_tint: true, silent: false }
+        Settings { camera: String::new(), delay_seconds: 1.0, zone_scale: 1.0, volume: 0.3, screen_tint: true, silent: false, whole_face: false }
     }
 }
 
@@ -57,7 +59,7 @@ impl Settings {
 camera = {}
 # Seconds a hand must stay on the face before the alert.
 delay_seconds = {:.2}
-# Size of the face area: below 1 is stricter, above 1 more sensitive.
+# Size of the zones: below 1 is stricter, above 1 more sensitive.
 zone_scale = {:.3}
 # Loudness of the chime, 0 to 1 (0 is silent).
 volume = {:.3}
@@ -65,9 +67,12 @@ volume = {:.3}
 screen_tint = {}
 # Count touches without any alert, to have days to compare with.
 silent = {}
+# false: only fingertips on the eyes, nose or mouth count. true: a hand anywhere on the face.
+whole_face = {}
 "#,
             toml::Value::from(self.camera.as_str()), self.delay_seconds, self.zone_scale, self.volume, self.screen_tint,
             self.silent,
+            self.whole_face,
         );
         std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
     }

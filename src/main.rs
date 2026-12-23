@@ -97,6 +97,7 @@ fn watch(shared: Arc<Shared>, window: Window) -> Result<()> {
     loop {
         let s = shared.settings.lock().unwrap().clone();
         watcher.zone_scale = s.zone_scale;
+        watcher.whole_face = s.whole_face;
         alarm.dwell_s = s.delay_seconds;
         let viewing = shared.viewing.load(Relaxed);
         // The list for the camera menu, looked up each time the window opens or a camera fails.
@@ -158,7 +159,7 @@ fn watch(shared: Arc<Shared>, window: Window) -> Result<()> {
         let (watched, begun, touching) = counter.step(now, face_seen, alarm.lasted());
         {
             let mut stats = shared.stats.lock().unwrap();
-            let day = stats.day(stats::today(), s.alerts(), s.zone_scale);
+            let day = stats.day(stats::today(), s.alerts(), s.whole_face, s.zone_scale);
             day.watched_s += watched;
             day.touches += begun;
             day.touching_s += touching;
