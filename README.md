@@ -40,7 +40,33 @@ screens. Lower your hand and it's gone. Keep working; it never takes your mouse 
 
 ## Get started
 
-You need Windows 11 (Windows 10 should work but is untested), a webcam, [Rust](https://rustup.rs) with the MSVC tools, and the Windows SDK.
+You need Windows 11 (Windows 10 should work but is untested) and a webcam.
+
+1. Download **Face-Guard-1.0.0.zip** from the [latest release](https://github.com/katsos/face-guard/releases/latest) and
+   extract it.
+2. In that folder, right-click an empty spot, choose **Open in Terminal**, and run:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File install.ps1
+   ```
+
+That needs no administrator rights. Face Guard appears as a button on your taskbar: click it to open the panel. Closing
+the panel doesn't stop it; use **Quit Face Guard** for that.
+
+The program isn't signed, so Windows may warn you about it. Each release lists the zip's SHA-256 checksum, and you can
+always build it yourself.
+
+<details>
+<summary><b>Update, uninstall, or build it yourself</b></summary>
+
+To update, quit Face Guard and run the newer version's `install.ps1`. Your settings and statistics stay. To remove
+everything:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
+```
+
+To build it you need [Rust](https://rustup.rs) with the MSVC tools, and the Windows SDK:
 
 ```powershell
 git clone https://github.com/katsos/face-guard.git
@@ -49,22 +75,7 @@ cargo build --release
 .\target\release\face-guard.exe
 ```
 
-Face Guard appears as a button on your taskbar. Click it to open the panel. Closing the panel doesn't stop it; use **Quit
-Face Guard** for that.
-
-<details>
-<summary><b>Install it for everyday use</b></summary>
-
-`package.ps1` (PowerShell 7) runs the checks and builds a zip in `release`. The `install.ps1` inside needs no
-administrator rights:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1              # install or update
-powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall   # remove everything
-```
-
-It installs to `%LOCALAPPDATA%\Programs\Face Guard` and adds a Start menu entry. Updating keeps your settings and
-statistics. The program isn't signed, so Windows may warn about it on other computers.
+`package.ps1` (PowerShell 7) runs all checks and builds the release zip.
 
 </details>
 
