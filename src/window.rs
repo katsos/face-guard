@@ -1,6 +1,6 @@
 //! The settings window: shows `panel` and turns mouse and keyboard into settings.
-//! It exists as long as the app, minimized to the taskbar until it is clicked. It keeps its own
-//! state, apart from the tray's, so opening it never blocks an alert.
+//! It exists as long as the app, minimized to the taskbar until it is clicked, or hidden
+//! once closed. It keeps its own state, apart from the tray's, so opening it never blocks an alert.
 
 use std::cell::RefCell;
 use std::sync::atomic::Ordering::Relaxed;
@@ -129,7 +129,12 @@ pub fn flash() {
             uCount: 4,
             dwTimeout: 0,
         };
-        let _ = unsafe { FlashWindowEx(&info) };
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE); // closed: bring the button back
+            }
+            let _ = FlashWindowEx(&info);
+        }
     }
 }
 
@@ -340,16 +345,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_CLOSE => {
-            // Closing the panel must not stop the watching; there is a Quit button for that.
-            let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+            // Leaves only the tray icon. Watching goes on; there is a Quit button for ending it.
+            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
             return LRESULT(0);
         }
-        WM_SIZE => {
+        // Minimized or restored; closed or shown again.
+        WM_SIZE | WM_SHOWWINDOW => {
+            let open = if msg == WM_SIZE {
+                wp.0 as u32 != SIZE_MINIMIZED
+            } else {
+                wp.0 != 0 && !unsafe { IsIconic(hwnd) }.as_bool()
+            };
             PANEL.with(|p| {
                 if let Ok(mut p) = p.try_borrow_mut()
                     && let Some(p) = p.as_mut()
                 {
-                    let open = wp.0 as u32 != SIZE_MINIMIZED;
                     p.want_pictures(open && !p.show_stats);
                     if !open {
                         // The drawing surface stays: making a new one each time leaks handles in the driver.
@@ -358,7 +368,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     }
                 }
             });
-            return LRESULT(0);
+            return default();
         }
         WM_PAINT | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_CAPTURECHANGED | WM_MOUSEMOVE
         | WM_MOUSELEAVE | WM_MOUSEWHEEL | WM_KEYDOWN => {}
@@ -397,7 +407,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     match after {
         After::Nothing => {}
         After::Close => {
-            let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
         }
         After::ChooseCamera => {
             if let Err(e) = choose_camera(hwnd, &shared, scale) {
