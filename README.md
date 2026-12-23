@@ -1,48 +1,133 @@
+<div align="center">
+
+<img src="assets/logo.png" width="96" alt="">
+
 # Face Guard
 
-A Windows tray app that watches your webcam and alerts you (chime + red screen tint) when your hand
-stays on your face. One Rust executable; no administrator rights, no Python, no OpenCV.
+**Stop touching your face. Without anyone watching you.**
 
-- **Private:** pictures live in memory for one analysis and are never saved. No networking code.
-- **Light:** looks 1 to 8 times a second and skips the models while nothing moves.
+A tiny Windows app that notices when your hand settles on your face and nudges you to put it down.<br>
+It runs entirely on your PC. No cloud, no account, no pictures saved.
 
-## Install
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/katsos)
+![Windows 11](https://img.shields.io/badge/Windows-11-0078d4)
+![Rust](https://img.shields.io/badge/built%20with-Rust-d98324?logo=rust)
+[![MIT](https://img.shields.io/badge/licence-MIT-6bd68c)](LICENSE)
 
-Unpack the zip and run `powershell -ExecutionPolicy Bypass -File install.ps1`. It copies the program to
-`%LOCALAPPDATA%\Programs\Face Guard`, adds it to the Start menu and starts it. Run a newer version's `install.ps1` to
-update (settings and statistics stay), or `install.ps1 -Uninstall` to remove everything. The program is not signed, so
-Windows may warn about it on other computers.
+<img src="assets/statistics.png" width="860" alt="The Statistics view: a column for each day's touches per hour, beside a panel reading 57% fewer. Example data.">
 
-## Use
+</div>
 
-The tray icon is green (watching), red (hand on face), blue (no face in
-view), grey (paused) or amber (camera missing or in use). Right-click it to pause, start with Windows, open the settings
-or quit. **Pause before a video call:** Windows normally gives a camera to one app at a time.
+## You don't notice you're doing it
 
-It starts as a button on the taskbar. Click that (or the tray icon) to open the panel; closing the panel puts it back
-on the taskbar and watching goes on. "Quit Face Guard" in the panel or the tray menu ends it.
+Chin on your hand while you read. Fingers at your lips while you think. Picking, rubbing, resting. It happens on
+autopilot, and that is why willpower doesn't fix it: you can't stop what you don't notice.
 
-The panel shows the live camera picture with the face, the face zone, every hand point and the reason for the
-decision, above knobs for zone, delay and volume. Changes apply at once and are kept in `face-guard.toml` next to the
-executable. The preview exists in memory only while it is shown. Keys: Tab, arrows, Space, Shift for fine steps, Esc.
+Face Guard notices for you. Rest a hand on your face for a second and you get a soft chime and a red tint over your
+screens. Lower your hand and it's gone. Keep working; it never takes your mouse or your keyboard.
 
-**Statistics** shows touches per hour watched for each day and compares your latest days with your first ones, or with
-days on which "Count silently" was on. A touch is a hold of half a second or more, whatever the Delay knob says. Only
-numbers are kept, one line per day, in `face-guard-stats.csv` next to the executable.
+## Why you'll like it
 
-## Develop
+- **Private by construction.** Each camera picture is analysed in memory and thrown away. There is no networking code in
+  the app, so there is nowhere for it to go. Don't take my word for it: the source is right here.
+- **Light enough to forget.** One 12 MB program, about 20 MB of memory while minimised, and typically 1 to 2% of the
+  processor on the PC it was built on. When nothing moves, it rests.
+- **It shows its work.** Open the panel and see what it sees: your face zone, all 21 points on each hand, and exactly why
+  it decided you were touching.
+- **It tells you whether it helps.** Daily statistics compare your latest days with your starting point. Turn on **Count
+  silently** for a few days first and you get an honest before and after.
+- **Yours to tune.** Turn the knobs for sensitivity, delay and volume, and watch the zone change live.
 
-`package.ps1` runs the lints and tests and builds the release zip. It needs Rust (MSVC) and the Windows SDK.
+## Get started
 
-    cargo test --release
-    cargo build --release
-    cargo run --release --example probe -- panel photo.jpg out.png   # the settings window, showing a photo
-    cargo run --release --example probe -- live 15      # what the watcher sees, numbers only
+You need Windows 11 (Windows 10 should work but is untested), a webcam, [Rust](https://rustup.rs) with the MSVC tools, and the Windows SDK.
 
-`src/vision.rs` runs the models, `src/watch.rs` decides, `src/stats.rs` counts, `src/camera.rs` reads the webcam,
-`src/main.rs` is the tray app, `src/window.rs` the settings window and `src/panel.rs` its drawing.
+```powershell
+git clone https://github.com/katsos/face-guard.git
+cd face-guard
+cargo build --release
+.\target\release\face-guard.exe
+```
 
-Known limit: the camera sees in 2D, so a hand held in front of the face counts as touching it.
+Face Guard appears as a button on your taskbar. Click it to open the panel. Closing the panel doesn't stop it; use **Quit
+Face Guard** for that.
 
-Detection design and models come from [Habit Guard](https://github.com/bugraskl/habit-guard) (MIT,
-`LICENSE-HABIT-GUARD`); model licences are in `models/`.
+<details>
+<summary><b>Install it for everyday use</b></summary>
+
+`package.ps1` (PowerShell 7) runs the checks and builds a zip in `release`. The `install.ps1` inside needs no
+administrator rights:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1              # install or update
+powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall   # remove everything
+```
+
+It installs to `%LOCALAPPDATA%\Programs\Face Guard` and adds a Start menu entry. Updating keeps your settings and
+statistics. The program isn't signed, so Windows may warn about it on other computers.
+
+</details>
+
+## Good to know
+
+- **On a video call?** Pause Face Guard first. Windows normally gives the camera to one app at a time.
+- **Drinking coffee may count.** The camera sees in 2D, so a hand in front of your face looks like a hand on it. A longer
+  delay helps.
+- **It's a habit nudge, not a medical device.**
+
+| Tray icon | Meaning |
+| --- | --- |
+| Green | Watching |
+| Red | Hand on face |
+| Blue | No face in view |
+| Grey | Paused, camera off |
+| Amber | Camera missing, or another app is using it |
+
+<details>
+<summary><b>How it works</b></summary>
+
+1. A small face detector finds your face and eyes. The eyes set the size and tilt of an oval: your face zone.
+2. A palm detector looks for hands nearby, and a second model places 21 points on each.
+3. One fingertip or three knuckles inside the oval is a touch. If it lasts as long as your delay, you get the alert.
+
+It looks about once a second when nobody is there and up to 8 times a second when a hand is near. The models run in pure
+Rust through [rten](https://github.com/robertknight/rten).
+
+A touch counts in the statistics from half a second, whatever your delay is, so changing the delay can't flatter your
+numbers. The statistics are one line of numbers per day in `face-guard-stats.csv`, next to the program.
+
+| File | Job |
+| --- | --- |
+| `src/vision.rs` | runs the models |
+| `src/watch.rs` | decides what a touch is |
+| `src/stats.rs` | counts and compares days |
+| `src/camera.rs` | reads the webcam |
+| `src/panel.rs`, `src/window.rs` | draw and run the panel |
+| `src/main.rs` | tray, alerts, startup |
+
+```powershell
+cargo test --release
+cargo run --release --example probe -- live 15                  # what it sees, as numbers only
+cargo run --release --example probe -- panel photo.jpg out.png  # the panel, showing a photo
+```
+
+</details>
+
+## Thanks
+
+The detection design and models come from [Habit Guard](https://github.com/bugraskl/habit-guard) by Buğra Şıkel
+([MIT](LICENSE-HABIT-GUARD)). The models are YuNet (MIT) and Google's MediaPipe hand models (Apache-2.0); see
+[`models/NOTICE.md`](models/NOTICE.md). Face Guard itself is [MIT](LICENSE).
+
+## Support Face Guard
+
+Face Guard is free, open source and has nothing to sell you: no ads, no tracking, no premium tier. If it helps you keep
+your hands off your face, you can help keep it going.
+
+<div align="center">
+
+### [❤ Sponsor me on GitHub](https://github.com/sponsors/katsos)
+
+A star helps other people find it, too.
+
+</div>
