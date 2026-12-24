@@ -34,4 +34,4 @@ $shortcut.Save()
 # "Start with Windows" may still point at an earlier place.
 if ($auto) { Set-ItemProperty $run FaceGuard "`"$exe`"" }
 Start-Process $exe
-Write-Host "Face Guard is installed in $To and running: look for its button on the taskbar."
+Write-Host "Face Guard is installed in $To and running: look for its icon next to the clock."

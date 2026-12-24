@@ -43,7 +43,7 @@ screens. Take it away and it's gone. Keep working; it never takes your mouse or 
 
 You need Windows 11 (Windows 10 should work but is untested) and a webcam.
 
-1. Download **Face-Guard-1.1.0.zip** from the [latest release](https://github.com/katsos/face-guard/releases/latest) and
+1. Download **Face-Guard-1.1.1.zip** from the [latest release](https://github.com/katsos/face-guard/releases/latest) and
    extract it.
 2. In that folder, right-click an empty spot, choose **Open in Terminal**, and run:
 
@@ -51,9 +51,9 @@ You need Windows 11 (Windows 10 should work but is untested) and a webcam.
    powershell -ExecutionPolicy Bypass -File install.ps1
    ```
 
-That needs no administrator rights. Face Guard appears as a button on your taskbar: click it to open the panel. Closing
-the panel leaves only the tray icon, and Face Guard keeps watching; click the icon to open the panel again, or use **Quit
-Face Guard** to stop.
+That needs no administrator rights. Face Guard starts as an icon next to the
+clock (look behind the **^** arrow). Click it to open the panel. Closing the panel leaves the icon, and Face Guard keeps
+watching; use **Quit Face Guard** to stop.
 
 The program isn't signed, so Windows may warn you about it. Each release lists the zip's SHA-256 checksum, and you can
 always build it yourself.

@@ -1,6 +1,5 @@
 //! The settings window: shows `panel` and turns mouse and keyboard into settings.
-//! It exists as long as the app, minimized to the taskbar until it is clicked, or hidden
-//! once closed. It keeps its own state, apart from the tray's, so opening it never blocks an alert.
+//! It exists as long as the app, hidden until the tray icon is clicked and again once closed. It keeps its own state, apart from the tray's, so opening it never blocks an alert.
 
 use std::cell::RefCell;
 use std::sync::atomic::Ordering::Relaxed;
@@ -54,7 +53,7 @@ enum After {
 
 thread_local!(static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) });
 
-/// Create the window as a button on the taskbar; clicking that opens it.
+/// Create the window, hidden: only the tray icon shows until that is clicked.
 pub fn create(shared: &Arc<Shared>, main: Window, worker: Thread) -> Result<()> {
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -96,12 +95,11 @@ pub fn create(shared: &Arc<Shared>, main: Window, worker: Thread) -> Result<()> 
             mouse: None,
         };
         PANEL.set(Some(panel));
-        let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
         Ok(())
     }
 }
 
-/// Open it, as a click on its taskbar button does.
+/// Open it, or bring it to the front.
 pub fn show() {
     if let Some(hwnd) = PANEL.with_borrow(|p| p.as_ref().map(|p| p.hwnd)) {
         unsafe {
@@ -131,7 +129,7 @@ pub fn flash() {
         };
         unsafe {
             if !IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE); // closed: bring the button back
+                let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE); // only in the tray: give it a button to flash
             }
             let _ = FlashWindowEx(&info);
         }
