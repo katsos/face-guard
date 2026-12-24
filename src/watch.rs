@@ -32,7 +32,7 @@ pub struct Step {
 pub struct Watcher {
     detector: Detector,
     pub zone_scale: f32,
-    pub whole_face: bool,
+    pub parts: Parts,
     face: Option<(Face, f64)>,
     reference: Vec<f32>,
     active_until: f64,
@@ -44,7 +44,7 @@ impl Watcher {
         Ok(Watcher {
             detector: Detector::new()?,
             zone_scale,
-            whole_face: false,
+            parts: Parts::FEATURES,
             face: None,
             reference: vec![],
             active_until: f64::NEG_INFINITY,
@@ -101,7 +101,7 @@ impl Watcher {
         self.last_full = now;
 
         let touching = face.is_some_and(|k| {
-            let area = Area::new(&k, self.zone_scale, self.whole_face);
+            let area = Area::new(&k, self.zone_scale, self.parts);
             hands.iter().any(|h| area.touched(h))
         });
         let interval = match face {
@@ -138,6 +138,40 @@ pub fn search_area(face: &Face) -> Rect {
 fn hand_near(face: &Face, hands: &[Hand]) -> bool {
     let r = around(face, 0.9);
     hands.iter().flatten().any(|p| p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3])
+}
+
+/// The parts of the face that are watched. The whole face stands alone; the others combine.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Parts {
+    pub eyes: bool,
+    pub nose: bool,
+    pub mouth: bool,
+    pub face: bool,
+}
+
+impl Parts {
+    pub const FACE: Parts = Parts { eyes: false, nose: false, mouth: false, face: true };
+    pub const FEATURES: Parts = Parts { eyes: true, nose: true, mouth: true, face: false };
+
+    pub fn names(self) -> Vec<&'static str> {
+        let all = [(self.eyes, "eyes"), (self.nose, "nose"), (self.mouth, "mouth"), (self.face, "face")];
+        all.into_iter().filter(|p| p.0).map(|p| p.1).collect()
+    }
+
+    /// Reads names joined by "+".
+    pub fn parse(text: &str) -> Option<Parts> {
+        let mut parts = Parts::default();
+        for name in text.split('+') {
+            *match name {
+                "eyes" => &mut parts.eyes,
+                "nose" => &mut parts.nose,
+                "mouth" => &mut parts.mouth,
+                "face" => &mut parts.face,
+                _ => return None,
+            } = true;
+        }
+        Some(parts)
+    }
 }
 
 /// An ellipse on the face, turned with the head.
@@ -181,8 +215,8 @@ pub struct Area {
 }
 
 impl Area {
-    pub fn new(face: &Face, scale: f32, whole_face: bool) -> Area {
-        let mut area = Area { zones: vec![], whole_face };
+    pub fn new(face: &Face, scale: f32, parts: Parts) -> Area {
+        let mut area = Area { zones: vec![], whole_face: parts.face };
         let [l, r] = face.eyes;
         let (dx, dy) = (r[0] - l[0], r[1] - l[1]);
         let unit = dx.hypot(dy);
@@ -197,18 +231,24 @@ impl Area {
             let center = [at[0] - axis[1] * down * size, at[1] + axis[0] * down * size];
             area.zones.push(Zone { name, center, axis, radii: [across * scale * size, along * scale * size] });
         };
-        if whole_face {
+        if parts.face {
             add("face", middle(l, r), 0.5, 1.4, 1.6);
         } else {
             // Big enough for the detector's error (about 0.1, at times 0.3 under a hand), small
             // enough to leave out the chin, cheeks and temples, where a resting head is held.
             let [a, b] = face.mouth;
             let lips = (a[0] - b[0]).hypot(a[1] - b[1]) / size / 2.0;
-            add("eye", l, 0.0, 0.42, 0.34);
-            add("eye", r, 0.0, 0.42, 0.34);
-            add("nose", face.nose, -0.1, 0.36, 0.42);
-            // Reaches further up than down: fingers under the lower lip mostly hold the chin.
-            add("mouth", middle(a, b), -0.06, lips.min(0.5) + 0.2, 0.3);
+            if parts.eyes {
+                add("eye", l, 0.0, 0.42, 0.34);
+                add("eye", r, 0.0, 0.42, 0.34);
+            }
+            if parts.nose {
+                add("nose", face.nose, -0.1, 0.36, 0.42);
+            }
+            if parts.mouth {
+                // Reaches further up than down: fingers under the lower lip mostly hold the chin.
+                add("mouth", middle(a, b), -0.06, lips.min(0.5) + 0.2, 0.3);
+            }
         }
         area
     }
@@ -331,7 +371,7 @@ mod tests {
 
     #[test]
     fn only_fingertips_on_eyes_nose_and_mouth_touch() {
-        let area = Area::new(&face(), 1.0, false);
+        let area = Area::new(&face(), 1.0, Parts::FEATURES);
         let with_tip = |p: Pt| {
             let mut hand = away();
             hand[8] = p;
@@ -351,18 +391,40 @@ mod tests {
     }
 
     #[test]
+    fn only_the_chosen_parts_count() {
+        let on = |p: Pt| {
+            let mut hand = away();
+            hand[8] = p;
+            hand
+        };
+        let (eye, nose, mouth) = (on([130.0, 128.0]), on([152.0, 158.0]), on([145.0, 184.0]));
+        for (parts, expected) in [
+            ("eyes", [true, false, false]),
+            ("nose", [false, true, false]),
+            ("mouth", [false, false, true]),
+            ("eyes+mouth", [true, false, true]),
+        ] {
+            let parts = Parts::parse(parts).unwrap();
+            let area = Area::new(&face(), 1.0, parts);
+            assert_eq!([&eye, &nose, &mouth].map(|h| area.touched(h)), expected, "{parts:?}");
+            assert_eq!(Parts::parse(&parts.names().join("+")), Some(parts));
+        }
+        assert_eq!(Parts::parse(""), None);
+    }
+
+    #[test]
     fn whole_face_includes_the_cheek_and_follows_the_scale() {
         let mut hand = away();
-        assert!(!Area::new(&face(), 1.0, true).touched(&hand));
+        assert!(!Area::new(&face(), 1.0, Parts::FACE).touched(&hand));
         hand[8] = [180.0, 160.0];
-        assert!(Area::new(&face(), 1.0, true).touched(&hand));
-        assert!(!Area::new(&face(), 0.3, true).touched(&hand));
+        assert!(Area::new(&face(), 1.0, Parts::FACE).touched(&hand));
+        assert!(!Area::new(&face(), 0.3, Parts::FACE).touched(&hand));
     }
 
     #[test]
     fn outlines_are_the_borders_of_the_zones_on_a_tilted_head() {
         let tilted = Face { eyes: [[128.0, 110.0], [165.0, 140.0]], ..face() };
-        for z in [true, false].into_iter().flat_map(|whole| Area::new(&tilted, 1.0, whole).zones) {
+        for z in [Parts::FACE, Parts::FEATURES].into_iter().flat_map(|p| Area::new(&tilted, 1.0, p).zones) {
             for i in 0..12 {
                 let p = z.outline(i as f32 * 0.5);
                 let at = |k: f32| [0, 1].map(|a| z.center[a] + (p[a] - z.center[a]) * k);
@@ -373,7 +435,7 @@ mod tests {
 
     #[test]
     fn hidden_tips_need_three_knuckles_on_the_whole_face() {
-        let area = Area::new(&face(), 1.0, true);
+        let area = Area::new(&face(), 1.0, Parts::FACE);
         let mut hand = away();
         hand[5] = [150.0, 170.0];
         hand[6] = [152.0, 172.0];

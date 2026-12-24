@@ -28,7 +28,8 @@ screens. Take it away and it's gone. Keep working; it never takes your mouse or 
 ## Why you'll like it
 
 - **Smart about what counts.** Resting your chin or cheek on your hand is fine. Only fingertips on your eyes, nose or
-  mouth set it off. Want it stricter? Switch it to your whole face.
+  mouth set it off. You choose which of them to watch, or switch to your
+  whole face.
 - **Private by construction.** Each camera picture is analysed in memory and thrown away. There is no networking code in
   the app, so there is nowhere for it to go. Don't take my word for it: the source is right here.
 - **Light enough to forget.** One 12 MB program, about 20 MB of memory while minimised, and typically 1 to 2% of the
@@ -43,7 +44,7 @@ screens. Take it away and it's gone. Keep working; it never takes your mouse or 
 
 You need Windows 11 (Windows 10 should work but is untested) and a webcam.
 
-1. Download **Face-Guard-1.1.1.zip** from the [latest release](https://github.com/katsos/face-guard/releases/latest) and
+1. Download **Face-Guard-1.2.0.zip** from the [latest release](https://github.com/katsos/face-guard/releases/latest) and
    extract it.
 2. In that folder, right-click an empty spot, choose **Open in Terminal**, and run:
 
@@ -111,7 +112,8 @@ It looks about once a second when nobody is there and up to 8 times a second whe
 Rust through [rten](https://github.com/robertknight/rten).
 
 A touch counts in the statistics from half a second, whatever your delay is, so changing the delay can't flatter your
-numbers. The statistics are one line of numbers per day in `face-guard-stats.csv`, next to the program.
+numbers. Each choice of face parts has its own statistics, because the counts can't be compared. They are lines of
+numbers in `face-guard-stats.csv`, next to the program.
 
 | File | Job |
 | --- | --- |

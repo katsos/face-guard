@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
+use crate::watch::Parts;
+
 /// A hold counts as a touch from here on. Fixed, so that turning the Delay knob
 /// cannot make the numbers look better.
 pub const MIN_TOUCH_S: f64 = 0.5;
@@ -17,7 +19,7 @@ pub const MIN_WATCHED_S: f64 = 1800.0;
 const MIN_DAYS: usize = 3;
 const MAX_DAYS: usize = 7;
 
-const HEADER: &str = "date,alerts,zone,watched_s,touches,alarms,touching_s,whole_face";
+const HEADER: &str = "date,alerts,zone,watched_s,touches,alarms,touching_s,parts";
 
 /// Year, month, day.
 pub type Date = (u16, u16, u16);
@@ -42,8 +44,8 @@ pub struct Day {
     pub touches: u32,
     pub alarms: u32,
     pub touching_s: f64,
-    /// Counted on the whole face, not just on eyes, nose and mouth.
-    pub whole_face: bool,
+    /// What was watched.
+    pub parts: Parts,
 }
 
 impl Day {
@@ -58,9 +60,9 @@ impl Day {
     fn parse(line: &str) -> Option<Day> {
         let mut f: Vec<&str> = line.split(',').collect();
         if f.len() == 7 {
-            f.push("true"); // before 1.1 it was always the whole face
+            f.push("face"); // before 1.1 it was always the whole face
         }
-        let [date, alerts, zone, watched, touches, alarms, touching, whole_face] = f[..] else { return None };
+        let [date, alerts, zone, watched, touches, alarms, touching, parts] = f[..] else { return None };
         let d: Vec<u16> = date.split('-').map(|n| n.parse().ok()).collect::<Option<_>>()?;
         let [y, m, d] = d[..] else { return None };
         Some(Day {
@@ -71,7 +73,12 @@ impl Day {
             touches: touches.parse().ok()?,
             alarms: alarms.parse().ok()?,
             touching_s: touching.parse().ok()?,
-            whole_face: whole_face.parse().ok()?,
+            parts: match parts {
+                // Version 1.1 wrote whether it was the whole face.
+                "true" => Parts::FACE,
+                "false" => Parts::FEATURES,
+                names => Parts::parse(names)?,
+            },
         })
     }
 }
@@ -186,7 +193,7 @@ impl Stats {
             let (y, m, day) = d.date;
             text += &format!(
                 "{y:04}-{m:02}-{day:02},{},{:.3},{:.1},{},{},{:.1},{}\n",
-                d.alerts, d.zone, d.watched_s, d.touches, d.alarms, d.touching_s, d.whole_face,
+                d.alerts, d.zone, d.watched_s, d.touches, d.alarms, d.touching_s, d.parts.names().join("+"),
             );
         }
         // Written beside it and swapped in, so a power cut cannot leave half a file.
@@ -197,10 +204,10 @@ impl Stats {
     }
 
     /// The sums of this day, to add to.
-    pub fn day(&mut self, date: Date, alerts: bool, whole_face: bool, zone: f32) -> &mut Day {
-        let same = |d: &Day| d.date == date && d.alerts == alerts && d.whole_face == whole_face;
+    pub fn day(&mut self, date: Date, alerts: bool, parts: Parts, zone: f32) -> &mut Day {
+        let same = |d: &Day| d.date == date && d.alerts == alerts && d.parts == parts;
         let i = self.days.iter().position(same).unwrap_or_else(|| {
-            self.days.push(Day { date, alerts, whole_face, ..Day::default() });
+            self.days.push(Day { date, alerts, parts, ..Day::default() });
             self.days.len() - 1
         });
         self.days[i].zone = zone;
@@ -213,15 +220,15 @@ impl Stats {
         of_date.fold((0, 0.0), |(t, w), d| (t + d.touches, w + d.watched_s))
     }
 
-    /// The days counted in one of the two ways; the other's cannot be compared with them.
-    pub fn counted(&self, whole_face: bool) -> impl Iterator<Item = &Day> {
-        self.days.iter().filter(move |d| d.whole_face == whole_face)
+    /// The days with just these parts watched; others cannot be compared with them.
+    pub fn counted(&self, parts: Parts) -> impl Iterator<Item = &Day> {
+        self.days.iter().filter(move |d| d.parts == parts)
     }
 
     /// The latest days with alerts, against days without them, or else against the first days.
-    pub fn trend(&self, whole_face: bool) -> Trend {
+    pub fn trend(&self, parts: Parts) -> Trend {
         let (alerted, silent): (Vec<&Day>, Vec<&Day>) =
-            self.counted(whole_face).filter(|d| d.usable()).partition(|d| d.alerts);
+            self.counted(parts).filter(|d| d.usable()).partition(|d| d.alerts);
         let is_silent = silent.len() >= MIN_DAYS;
         let needed = if is_silent { MIN_DAYS } else { 2 * MIN_DAYS };
         if alerted.len() < needed {
@@ -240,7 +247,7 @@ mod tests {
     use super::*;
 
     fn day(d: u16, alerts: bool, touches: u32) -> Day {
-        Day { date: (2026, 12, d), alerts, zone: 1.0, watched_s: 7200.0, touches, alarms: touches, touching_s: 90.0, whole_face: false }
+        Day { date: (2026, 12, d), alerts, zone: 1.0, watched_s: 7200.0, touches, alarms: touches, touching_s: 90.0, parts: Parts::FEATURES }
     }
 
     #[test]
@@ -259,34 +266,37 @@ mod tests {
     #[test]
     fn days_and_alert_modes_are_kept_apart() {
         let mut s = Stats::default();
-        s.day((2026, 12, 31), true, false, 1.0).touches += 1;
-        s.day((2026, 12, 31), false, false, 1.0).touches += 1;
-        s.day((2027, 1, 1), true, false, 1.0).touches += 1;
-        s.day((2027, 1, 1), true, false, 1.0).touches += 1;
+        s.day((2026, 12, 31), true, Parts::FEATURES, 1.0).touches += 1;
+        s.day((2026, 12, 31), false, Parts::FEATURES, 1.0).touches += 1;
+        s.day((2027, 1, 1), true, Parts::FEATURES, 1.0).touches += 1;
+        s.day((2027, 1, 1), true, Parts::FEATURES, 1.0).touches += 1;
         assert_eq!(s.days.iter().map(|d| d.touches).collect::<Vec<_>>(), [1, 1, 2]);
         assert_eq!(s.total((2026, 12, 31)).0, 2);
-        s.day((2027, 1, 1), true, true, 1.0).touches += 1;
-        assert_eq!((s.days.len(), s.counted(true).count()), (4, 1));
+        s.day((2027, 1, 1), true, Parts::FACE, 1.0).touches += 1;
+        assert_eq!((s.days.len(), s.counted(Parts::FACE).count()), (4, 1));
     }
 
     #[test]
     fn trend_prefers_silent_days_and_waits_for_enough() {
         let mut s = Stats { days: (1..=5).map(|d| day(d, true, 20)).collect(), ..Stats::default() };
         s.days.push(Day { watched_s: 60.0, ..day(6, true, 9) }); // too short to use
-        assert_eq!(s.trend(false), Trend::Collecting(1));
+        assert_eq!(s.trend(Parts::FEATURES), Trend::Collecting(1));
         s.days.push(day(7, true, 5));
-        let Trend::Known { before, now, silent, zone_changed } = s.trend(false) else { panic!() };
+        let Trend::Known { before, now, silent, zone_changed } = s.trend(Parts::FEATURES) else { panic!() };
         assert_eq!((before.days, before.per_hour, now.per_hour, silent), (3, 10.0, 7.5, false));
         assert!(!zone_changed);
         s.days.extend((8..=10).map(|d| Day { zone: 0.8, ..day(d, false, 40) }));
-        let Trend::Known { before, silent, zone_changed, .. } = s.trend(false) else { panic!() };
+        let Trend::Known { before, silent, zone_changed, .. } = s.trend(Parts::FEATURES) else { panic!() };
         assert_eq!((before.per_hour, silent, zone_changed), (20.0, true, true));
     }
 
     #[test]
-    fn a_file_from_version_1_0_still_loads() {
-        let d = Day::parse("2026-12-23,true,1.000,2503.6,20,10,40.1").unwrap();
-        assert_eq!((d.touches, d.whole_face), (20, true));
+    fn files_from_older_versions_still_load() {
+        let parts = |end: &str| Day::parse(&format!("2026-12-23,true,1.000,2503.6,20,10,40.1{end}")).map(|d| d.parts);
+        assert_eq!(parts(""), Some(Parts::FACE));
+        assert_eq!(parts(",true"), Some(Parts::FACE));
+        assert_eq!(parts(",false"), Some(Parts::FEATURES));
+        assert_eq!(parts(",nonsense"), None);
     }
 
     #[test]
@@ -306,7 +316,7 @@ mod tests {
     fn the_file_survives_a_round_trip_and_a_broken_one_is_kept() {
         let path = std::env::temp_dir().join(format!("face-guard-stats-{}.csv", std::process::id()));
         let aside = path.with_extension("unreadable.csv");
-        let mut s = Stats { days: vec![day(1, true, 3), day(2, false, 4)], ..Stats::default() };
+        let mut s = Stats { days: vec![day(1, true, 3), Day { parts: Parts::parse("eyes+nose").unwrap(), ..day(2, false, 4) }], ..Stats::default() };
         s.save(&path).unwrap();
         assert_eq!(Stats::load(&path).days, s.days);
         std::fs::write(&path, "x\n2026-12-01,true,oops\n").unwrap();

@@ -14,7 +14,7 @@ use windows_numerics::Vector2;
 use crate::settings::Settings;
 use crate::stats::{Date, Day, Stats, Trend};
 use crate::vision::{Frame, Pt, Rect};
-use crate::watch::{Area, JOINTS_NEEDED, Step, is_tip, search_area};
+use crate::watch::{Area, JOINTS_NEEDED, Parts, Step, is_tip, search_area};
 
 /// Size of the window's inside, in units of 1/96 inch.
 pub const SIZE: (f32, f32) = (900.0, 598.0);
@@ -85,7 +85,10 @@ pub enum Control {
     Camera,
     Zone,
     Delay,
-    Features,
+    Eyes,
+    Nose,
+    Mouth,
+    Face,
     Volume,
     Tint,
     Test,
@@ -94,9 +97,10 @@ pub enum Control {
     Quit,
 }
 
-pub const CONTROLS: [Control; 12] = [
-    Control::Power, Control::Stats, Control::Camera, Control::Zone, Control::Delay, Control::Features,
-    Control::Volume, Control::Tint, Control::Test, Control::Silent, Control::Autostart, Control::Quit,
+pub const CONTROLS: [Control; 15] = [
+    Control::Power, Control::Stats, Control::Camera, Control::Zone, Control::Delay,
+    Control::Eyes, Control::Nose, Control::Mouth, Control::Face, Control::Volume, Control::Tint, Control::Test,
+    Control::Silent, Control::Autostart, Control::Quit,
 ];
 
 pub struct Knob {
@@ -114,7 +118,10 @@ impl Control {
             Control::Camera => [18.0, 454.0, 218.0, 478.0],
             Control::Zone => [242.0, 436.0, 332.0, 550.0],
             Control::Delay => [340.0, 436.0, 430.0, 550.0],
-            Control::Features => [242.0, 554.0, 430.0, 578.0],
+            Control::Eyes => [238.0, 556.0, 284.0, 580.0],
+            Control::Nose => [288.0, 556.0, 334.0, 580.0],
+            Control::Mouth => [338.0, 556.0, 384.0, 580.0],
+            Control::Face => [388.0, 556.0, 434.0, 580.0],
             Control::Volume => [454.0, 436.0, 544.0, 550.0],
             Control::Tint => [560.0, 454.0, 688.0, 478.0],
             Control::Test => [560.0, 490.0, 688.0, 514.0],
@@ -129,6 +136,20 @@ impl Control {
             let r = c.rect();
             x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
         })
+    }
+
+    /// What is watched after a click on one of the four part buttons.
+    pub fn toggled(self, now: Parts) -> Parts {
+        // Leaving the whole face for a part starts with just that one.
+        let mut p = if self == Control::Face { now } else { Parts { face: false, ..now } };
+        match self {
+            Control::Eyes => p.eyes = !p.eyes,
+            Control::Nose => p.nose = !p.nose,
+            Control::Mouth => p.mouth = !p.mouth,
+            Control::Face => p.face = !p.face,
+            _ => {}
+        }
+        p
     }
 
     pub fn knob(self) -> Option<Knob> {
@@ -375,7 +396,7 @@ fn overlay(c: &Canvas, f: &Fonts, m: &Model, v: &View, to: impl Fn(Pt) -> Pt) ->
     c.fill(tag, WELL);
     c.text(&label, tag, &f.small, Align::Center, BONE);
 
-    let area = Area::new(face, m.settings.zone_scale, m.settings.whole_face);
+    let area = Area::new(face, m.settings.zone_scale, m.settings.parts());
     let touching = v.step.touching == Some(true);
     for z in &area.zones {
         let ring = (0..=72).map(|i| to(z.outline(i as f32 / 72.0 * TAU)));
@@ -412,7 +433,7 @@ fn readout(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     };
     let step = m.view.map(|v| &v.step);
     let face = step.and_then(|s| s.face.as_ref());
-    let area = face.map(|k| Area::new(k, m.settings.zone_scale, m.settings.whole_face));
+    let area = face.map(|k| Area::new(k, m.settings.zone_scale, m.settings.parts()));
     // The hand with the most points inside is the one that decides.
     let (tips, joints) = step
         .zip(area.as_ref())
@@ -465,7 +486,7 @@ fn readout(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
 
     let y = y + 92.0;
     let legend: [(&str, u32, f32); 4] = [
-        (if m.settings.whole_face { "Face zone and eyes" } else { "Eye, nose and mouth zones" }, CYAN, 0.0),
+        (if m.settings.whole_face { "Face zone and eyes" } else { "Zones being watched" }, CYAN, 0.0),
         ("Fingertip (large), joint (small)", ORANGE, 5.0),
         ("Point that counts as touching", RED, 5.0),
         ("Face found, and area searched for hands", BONE, 0.0),
@@ -517,7 +538,7 @@ fn chart(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     device(c, f, PREVIEW, "Touches per hour watched", true);
     let [x0, y0, x1, y1] = PREVIEW;
     c.fill([x0, y0 + 20.0, x1, y1], WELL);
-    let days: Vec<&Day> = m.stats.counted(m.settings.whole_face).collect();
+    let days: Vec<&Day> = m.stats.counted(m.settings.parts()).collect();
     let days = &days[days.len().saturating_sub(CHART_DAYS)..];
     let plot = [x0 + 40.0, y0 + 62.0, x1 - 16.0, y1 - 30.0];
     let high = days.iter().filter(|d| d.usable()).map(|d| d.per_hour()).reduce(f64::max);
@@ -587,7 +608,7 @@ fn trend(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     let line = |y: f32, text: &str, rgb: u32| c.text(text, [x0, y, x1, y + 18.0], &f.small, Align::Left, rgb);
     let big = [x0, y0 + 20.0, x1, y0 + 60.0];
     c.fill(big, WELL);
-    match m.stats.trend(m.settings.whole_face) {
+    match m.stats.trend(m.settings.parts()) {
         Trend::Collecting(more) => {
             c.text("Collecting", big, &f.big, Align::Center, DIM);
             line(y0 + 70.0, &format!("{} to go for a comparison.", plural(more as u32, "more day", "more days")), TEXT);
@@ -620,8 +641,9 @@ fn trend(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     if m.stats.failed {
         line(y - 16.0, "The statistics file cannot be written.", RED);
     }
-    let where_ = if m.settings.whole_face { "Counted on the whole face." } else { "Counted on eyes, nose and mouth." };
-    line(y + 2.0, where_, TEXT);
+    let parts = m.settings.parts();
+    let names = if parts.face { "the whole face".into() } else { parts.names().join(", ") };
+    line(y + 2.0, &format!("Days counted on {names}."), TEXT);
     line(y + 22.0, "A touch is a hold of half a second or", DIM);
     line(y + 38.0, "more, whatever the Delay knob says.", DIM);
     line(y + 60.0, "For the fairest answer, turn on Count", DIM);
@@ -662,7 +684,11 @@ fn rack(c: &Canvas, f: &Fonts, m: &Model) -> Result<()> {
     unit(232.0, 440.0, "Detector", true);
     knob(c, f, Control::Zone, s, "Zone", &format!("{:.0} %", s.zone_scale * 100.0))?;
     knob(c, f, Control::Delay, s, "Delay", &format!("{:.2} s", s.delay_seconds))?;
-    button(c, f, Control::Features, "Eyes, nose, mouth only", !s.whole_face);
+    let p = s.parts();
+    button(c, f, Control::Eyes, "Eyes", p.eyes);
+    button(c, f, Control::Nose, "Nose", p.nose);
+    button(c, f, Control::Mouth, "Mouth", p.mouth);
+    button(c, f, Control::Face, "Face", p.face);
 
     unit(444.0, 700.0, "Alert", s.alerts());
     knob(c, f, Control::Volume, s, "Volume", &format!("{:.0} %", s.volume * 100.0))?;

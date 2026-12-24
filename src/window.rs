@@ -221,14 +221,18 @@ impl Panel {
             Control::Test => self.main.post(WM_ACTION, ACTION_TEST),
             Control::Quit => self.main.post(WM_ACTION, ACTION_QUIT),
             Control::Camera => return After::ChooseCamera,
-            Control::Tint | Control::Silent | Control::Features => {
+            Control::Eyes | Control::Nose | Control::Mouth | Control::Face => {
                 {
                     let mut s = self.shared.settings.lock().unwrap();
-                    let which = match control {
-                        Control::Tint => &mut s.screen_tint,
-                        Control::Silent => &mut s.silent,
-                        _ => &mut s.whole_face,
-                    };
+                    let parts = control.toggled(s.parts());
+                    s.choose(parts);
+                }
+                self.save();
+            }
+            Control::Tint | Control::Silent => {
+                {
+                    let mut s = self.shared.settings.lock().unwrap();
+                    let which = if control == Control::Tint { &mut s.screen_tint } else { &mut s.silent };
                     *which = !*which;
                 }
                 self.save();

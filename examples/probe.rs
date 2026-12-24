@@ -3,14 +3,14 @@
 //!   probe live [seconds] [camera name]   what the watcher sees
 //!   probe image FILE...      run on photos (.jpg/.png)
 //!   probe pace FILE [seconds]   show one photo at the app's real pace, to measure CPU use
-//!   probe panel FILE OUT.png [whole]   the settings window, showing a photo
+//!   probe panel FILE OUT.png [eyes+nose+mouth|face]   the settings window, showing a photo
 //!   probe stats FILE.csv OUT.png [mouse x]   the statistics view of such a file
 use std::time::Instant;
 
 use face_guard::panel::{self, Control, Model, Status, View};
 use face_guard::settings::Settings;
 use face_guard::stats::{Counter, Stats};
-use face_guard::watch::Alarm;
+use face_guard::watch::{Alarm, Parts};
 use face_guard::{camera, vision::Frame, watch::Watcher};
 use windows::Win32::Graphics::Direct2D::{D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory, ID2D1Factory};
 use windows::Win32::Graphics::Imaging::*;
@@ -95,8 +95,8 @@ fn main() -> anyhow::Result<()> {
             let img = image::open(&args[1])?.to_rgb8();
             let f = Frame::from_rgb(img.width() as usize, img.height() as usize, &img);
             let (mut w, mut alarm) = (Watcher::new(1.0)?, Alarm::new(1.0));
-            let whole = args.get(3).is_some();
-            w.whole_face = whole;
+            let parts = args.get(3).map_or(Some(Parts::FEATURES), |p| Parts::parse(p)).ok_or_else(|| anyhow::anyhow!("unknown part"))?;
+            w.parts = parts;
             let mut view = None;
             // Six looks at the active pace: long enough for the hold meter to be part full.
             for i in 0..6 {
@@ -107,7 +107,8 @@ fn main() -> anyhow::Result<()> {
                 view = Some(View::new(&f, "Test photo", step, alarm.held(now), ms));
             }
             let status = if view.as_ref().is_some_and(|v| v.step.face.is_some()) { Status::Watching } else { Status::NoFace };
-            let settings = Settings { whole_face: whole, ..Settings::default() };
+            let mut settings = Settings::default();
+            settings.choose(parts);
             save_panel(&Model { settings: &settings, status, view: view.as_ref(), stats: &Stats::default(), today: (2026, 1, 1), show_stats: false, mouse: None, autostart: false, focus: None::<Control> }, &args[2])?;
         }
         Some("stats") => {
