@@ -44,30 +44,23 @@ screens. Take it away and it's gone. Keep working; it never takes your mouse or 
 
 You need Windows 11 (Windows 10 should work but is untested) and a webcam.
 
-1. Download **Face-Guard-1.2.0.zip** from the [latest release](https://github.com/katsos/face-guard/releases/latest) and
-   extract it.
-2. In that folder, right-click an empty spot, choose **Open in Terminal**, and run:
+1. Download **Face-Guard-Setup** from the [latest release](https://github.com/katsos/face-guard/releases/latest).
+2. Open it and click **Install**.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File install.ps1
-   ```
-
-That needs no administrator rights. Face Guard starts as an icon next to the
+That's it. No administrator rights needed. Face Guard starts as an icon next to the
 clock (look behind the **^** arrow). Click it to open the panel. Closing the panel leaves the icon, and Face Guard keeps
 watching; use **Quit Face Guard** to stop.
 
-The program isn't signed, so Windows may warn you about it. Each release lists the zip's SHA-256 checksum, and you can
-always build it yourself.
+If Windows says it "protected your PC", that's because the app isn't signed with a paid certificate. Click
+**More info**, then **Run anyway**. If you'd rather not, you can build it yourself.
 
 <details>
 <summary><b>Update, uninstall, or build it yourself</b></summary>
 
-To update, quit Face Guard and run the newer version's `install.ps1`. Your settings and statistics stay. To remove
-everything:
+To update, run the newer installer. Your settings and statistics stay.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
-```
+To uninstall, open Windows **Settings > Apps > Installed apps**, find Face Guard and choose **Uninstall**. This also
+deletes its settings and statistics.
 
 To build it you need [Rust](https://rustup.rs) with the MSVC tools, and the Windows SDK:
 
@@ -78,7 +71,7 @@ cargo build --release
 .\target\release\face-guard.exe
 ```
 
-`package.ps1` (PowerShell 7) runs all checks and builds the release zip.
+`package.ps1` (PowerShell 7) runs all checks and builds the installer. It needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 </details>
 
